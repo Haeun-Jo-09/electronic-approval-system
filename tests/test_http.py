@@ -87,6 +87,50 @@ class HttpWorkflow(unittest.IsolatedAsyncioTestCase):
         await self.post("/api/logout", {})
         self.assertEqual((await self.client.get(path)).status, 401)
 
+    async def test_office_password_change_preserves_existing_request(self):
+        await self.login("2601")
+        result = await self.post("/api/docs", {
+            "nonce": "rotation", "filename": "Computer Lab.pdf",
+            "file": base64.b64encode(self.f.pdf()).decode(),
+        })
+        self.assertEqual(result.status, 201)
+        url = "/api/docs/" + str((await result.json())["id"])
+        new = self.f.secret + "-new"
+        data = {"current": self.f.secret, "new": new, "confirm": new}
+        endpoint = "/api/account/password"
+        self.assertEqual((await self.post(endpoint, data)).status, 403)
+        await self.login("office")
+        before = await (await self.client.get(url)).json()
+        self.assertEqual((await self.post(endpoint, data | {"current": "wrong"})).status, 403)
+        self.assertEqual((await self.post(endpoint, data | {"confirm": ""})).status, 400)
+        self.assertEqual((await self.post(endpoint, data)).status, 200)
+        self.assertEqual((await self.client.get("/api/admin")).status, 401)
+        login = {"role": "admin", "login": "office", "password": self.f.secret}
+        self.assertEqual((await self.post("/api/login", login)).status, 401)
+        self.assertEqual((await self.post("/api/login", login | {"password": new})).status, 200)
+        self.assertEqual(await (await self.client.get(url)).json(), before)
+
+    async def test_approver_changes_only_own_password(self):
+        await self.login("teacher")
+        new = self.f.secret + "-teacher"
+        data = {"current": self.f.secret, "new": new, "confirm": new, "login": "office"}
+        self.assertEqual((await self.post("/api/account/password", data)).status, 200)
+        await self.login("office")
+        result = await self.post("/api/login", {"role": "staff", "login": "teacher", "password": new})
+        self.assertEqual(result.status, 200)
+
+    async def test_core_password_change_uses_bound_staff_identity(self):
+        await self.login("teacher")
+        with database(True) as con:
+            con.execute("UPDATE users SET auth_subject='bound' WHERE login='teacher'")
+        new = self.f.secret + "-core"
+        data = {"current": self.f.secret, "new": new, "confirm": new}
+        with patch.object(identity, "demo", return_value=False), patch.object(
+            identity.core, "sign_in", return_value=("token", "bound")
+        ), patch.object(identity.core, "post") as update:
+            self.assertEqual((await self.post("/api/account/password", data)).status, 200)
+        update.assert_called_once_with("/auth/v1/user", {"password": new, "current_password": self.f.secret}, "token", method="PUT")
+
     async def test_polling_does_not_extend_kiosk_session(self):
         await self.login("2601")
         with database(True) as con:

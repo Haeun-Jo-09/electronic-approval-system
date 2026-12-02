@@ -1,4 +1,4 @@
-import { openDocument, newScan, settings } from "./work.js";
+import { openDocument, newScan, settings, passwordForm } from "./work.js";
 
 export const states = {
   submitted: "제출 완료",
@@ -423,6 +423,7 @@ export async function portal() {
     count = h("small", {});
   const controls = h("div", { class: "actions" });
   if (role !== "staff") controls.append(btn("기안서 접수", newScan, "btn"));
+  if (role === "staff" || role === "admin") controls.append(btn("내 비밀번호 변경", passwordForm));
   if (role === "admin") controls.append(btn("운영 설정", settings));
   const title = {
     student: "내 기안서",

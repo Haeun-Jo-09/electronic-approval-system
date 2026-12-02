@@ -15,7 +15,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post(path, data, bearer=None, service=False):
+def post(path, data, bearer=None, service=False, method="POST"):
     origin = os.getenv("CORE_SUPABASE_URL", "").rstrip("/")
     key = os.getenv("CORE_LOOKUP_KEY" if service else "CORE_PUBLISHABLE_KEY", "")
     if urlsplit(origin).scheme != "https" or not key:
@@ -26,7 +26,7 @@ def post(path, data, bearer=None, service=False):
     elif key.startswith("eyJ"):
         headers["Authorization"] = "Bearer " + key
     req = urllib.request.Request(
-        origin + path, data=json.dumps(data).encode(), headers=headers
+        origin + path, data=json.dumps(data).encode(), headers=headers, method=method
     )
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=6) as res:

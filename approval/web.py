@@ -100,6 +100,13 @@ async def auth(req):
     return resp
 
 
+async def change_password(req):
+    await asyncio.to_thread(identity.change_password, user(req), await payload(req))
+    response = web.json_response({"ok": True})
+    response.del_cookie("dics_session", path="/")
+    return response
+
+
 async def logout(req):
     with database(True) as con:
         con.execute(
@@ -291,6 +298,7 @@ def app(origin=None, worker=True):
         web.get("/api/board", public),
         web.post("/api/login", auth),
         web.post("/api/logout", logout),
+        web.post("/api/account/password", change_password),
         web.get("/api/me", me),
         web.post("/api/activity", me),
         web.get("/api/docs", docs),
