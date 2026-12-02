@@ -1,14 +1,22 @@
 import { openDocument, newScan, settings } from "./work.js";
 
+import { noticeButton, openNotice } from "./push.js";
+import { reportButton } from "./reports.js";
+
+const publicStatuses = ["submitted", "pending", "revision", "approved", "rejected"];
 export const states = {
   submitted: "제출 완료",
   pending: "승인 대기",
   revision: "수정 요청",
   approved: "승인 완료",
   rejected: "반려",
+  expired: "기한 만료",
+  withdrawn: "회수",
+  reapproval: "재결재 대기",
 };
 export const S = {
   user: null,
+  config: {},
   screen: "board",
   page: 0,
   q: "",
@@ -46,12 +54,14 @@ const reviewStages = {
   manager: "담당 선생님 결재 대기",
   principal: "교장 선생님 최종 결재 대기",
 };
-export const schoolStage = (stage, status) =>
-  reviewStages[stage] || (status === "approved" ? "교장 최종 승인" : "결재 종료");
+export const schoolStage = (stage, status, reapproval = false) => {
+  if (reapproval && status === "pending") return "재결재 · " + (reviewStages[stage] || "대기");
+  return reviewStages[stage] || (status === "approved" ? "교장 최종 승인" : states[status]);
+};
 export function subjectList(subjects, documentStatus) {
   const stateLabel = { pending: "대기", approved: "승인", partial: "일부 승인", rejected: "거절" };
   const useLabel = { allowed: "사용 가능", partial: "일부 사용 가능", denied: "최종 사용 불가" };
-  const terminal = ["approved", "rejected"].includes(documentStatus);
+  const terminal = ["approved", "rejected", "expired", "withdrawn"].includes(documentStatus);
   return h(
     "ul", { class: "subject-list", "aria-label": "과목별 상태" },
     subjects.map(({name, state, use}) => {
@@ -145,11 +155,13 @@ export async function api(url, data) {
       clearPrivate();
       board();
     }
-    throw Error(value.error || "요청을 처리할 수 없습니다.");
+    throw Object.assign(Error(value.error || "요청을 처리할 수 없습니다."), { status: response.status });
   }
   return value;
 }
 function clearPrivate() {
+  sessionStorage.removeItem("approvalTarget");
+  sessionStorage.removeItem("noticeTarget");
   close();
   S.user = null;
   S.seq++;
@@ -186,6 +198,20 @@ function login(role, submitScan = false) {
       opt("admin", "관리자"),
     );
   roleSelect.value = role;
+  if (!student && !S.config.demo) {
+    const enabled = S.config.google;
+    const start = btn("Google 계정으로 로그인", () => {
+      location.assign("/api/google/start?role=" + roleSelect.value);
+    }, "btn");
+    start.disabled = !enabled;
+    modal("교직원 로그인", h("div", {class: "stack"},
+      field("접속 권한", roleSelect),
+      h("p", {class: "muted"}, enabled
+        ? "관리자가 등록한 개인 Gmail 계정을 선택해 주세요."
+        : "Google 로그인을 사용할 수 없습니다. 관리자에게 설정을 확인해 주세요."),
+      start));
+    return;
+  }
   const id = input("text", {
     required: true,
     autocomplete: "off",
@@ -238,7 +264,7 @@ function login(role, submitScan = false) {
       S.q = "";
       S.page = 0;
       S.status = "";
-      await portal();
+      await openLanding();
       if (submitScan) newScan();
     },
   );
@@ -269,14 +295,14 @@ function empty(title, desc) {
 function filters(privateView, reload) {
   const q = input("search", {
     value: S.q,
-    placeholder: privateView ? "접수번호 또는 문서명" : "예시  A2C74-8D9F1",
+    placeholder: privateView ? (S.user?.role === "admin" ? "접수번호, 문서명, 학번 또는 성명" : "접수번호 또는 문서명") : "예시  A2C74-8D9F1",
     maxlength: 160,
   });
   const sel = h(
     "select",
     {},
     opt("", "모든 상태"),
-    Object.entries(states).map(([v, l]) => opt(v, l)),
+    (privateView ? Object.keys(states) : publicStatuses).map(k => opt(k, states[k])),
     privateView && S.user?.role !== "student"
       ? opt("overdue", "2시간 이상 승인 대기")
       : null,
@@ -358,7 +384,7 @@ export async function board() {
       "div",
       { class: "actions" },
       btn("수정내용 확인하기", () => login("student"), "btn"),
-      btn("기안서 제출", () => login("student", true)),
+      btn("기안서 제출", () => S.config.kiosk ? newScan() : login("student", true)),
     ),
   );
   root.replaceChildren(
@@ -392,7 +418,7 @@ export async function board() {
           timeZone: "Asia/Seoul",
         });
       stats.replaceChildren(
-        ...Object.keys(states).map((k) => {
+        ...publicStatuses.map((k) => {
           const b = btn(
             "",
             () => {
@@ -424,7 +450,7 @@ export async function board() {
               "tr",
               {},
               h("td", { class: "code" }, d.code),
-              h("td", {}, statusTag(d.status), d.stage ? h("small", {class:"stage-name"}, schoolStage(d.stage,d.status)) : null),
+              h("td", {}, statusTag(d.status), d.stage ? h("small", {class:"stage-name"}, schoolStage(d.stage,d.status,d.reapproval)) : null),
               bySubject ? h("td", {}, d.subjects?.length ? subjectList(d.subjects, d.status) : "—") : null,
             ),
           ),
@@ -457,7 +483,8 @@ export async function portal() {
     count = h("small", {});
   const controls = h("div", { class: "actions" });
   if (role !== "staff") controls.append(btn("기안서 접수", newScan, "btn"));
-  if (role === "admin") controls.append(btn("운영 설정", settings));
+  if (role !== "student") controls.append(noticeButton(S.user));
+  if (role === "admin") controls.append(reportButton(), btn("운영 설정", settings));
   const title = {
     student: "내 기안서",
     staff: "교직원 결재함",
@@ -475,7 +502,7 @@ export async function portal() {
           "p",
           { class: "muted bannerline" },
           role === "student"
-            ? "2분 동안 사용하지 않으면 로비로 돌아갑니다."
+            ? "최근 한 달 이력을 볼 수 있어요. 30초 동안 사용하지 않으면 로비로 돌아갑니다."
             : role === "staff"
               ? "현재 검토할 문서와 결재에 참여한 완료 문서를 확인하세요."
               : "접수 문서를 확인하고 결재선과 알림을 관리하세요.",
@@ -514,7 +541,7 @@ export async function portal() {
               d.code + (d.subjects?.length ? " · " : " · 개정 " + d.rev + " · ") + fmt(d.updated),
             ),
           ),
-          h("div", { class: "docrow-status" }, d.stage ? h("b", {}, schoolStage(d.stage,d.status)) : statusTag(d.status), d.subjects?.length ? subjectList(d.subjects, d.status) : null),
+          h("div", { class: "docrow-status" }, d.stage ? h("b", {}, schoolStage(d.stage,d.status,d.reapproval)) : statusTag(d.status), d.subjects?.length ? subjectList(d.subjects, d.status) : null),
         ),
       );
       list.replaceChildren(
@@ -548,7 +575,7 @@ for (const ev of ["pointerdown", "keydown", "input", "scroll"]) {
     () => {
       if (S.user?.role !== "student") return;
       const t = Date.now();
-      if (t - S.activity >= 120000) {
+      if (t - S.activity >= 30000) {
         leave();
         return;
       }
@@ -562,7 +589,7 @@ for (const ev of ["pointerdown", "keydown", "input", "scroll"]) {
   );
 }
 setInterval(() => {
-  if (S.user?.role === "student" && Date.now() - S.activity >= 120000) leave();
+  if (S.user?.role === "student" && Date.now() - S.activity >= 30000) leave();
 }, 1000);
 window.addEventListener("pagehide", () => {
   if (S.user?.role === "student") {
@@ -586,6 +613,44 @@ document.querySelector(".brand").onclick = (e) => {
   if (S.user) leave();
   else board();
 };
-await board();
-if (new URLSearchParams(location.search).get("view") === "staff")
-  login("staff");
+async function openLanding() {
+  const target = sessionStorage.getItem("approvalTarget");
+  const noticeId = sessionStorage.getItem("noticeTarget");
+  sessionStorage.removeItem("approvalTarget");
+  sessionStorage.removeItem("noticeTarget");
+  if (S.user.role !== "student" && target && /^[1-9][0-9]*$/.test(target))
+    await openDocument(Number(target));
+  else {
+    await portal();
+    if (S.user && S.user.role !== "student" && /^[1-9][0-9]*$/.test(noticeId || "")) await openNotice(Number(noticeId));
+  }
+}
+
+const query = new URLSearchParams(location.search);
+const staffLink = query.get("view") === "staff";
+if (!staffLink || query.has("doc") || query.has("notice")) {
+  sessionStorage.removeItem("approvalTarget");
+  sessionStorage.removeItem("noticeTarget");
+}
+for (const [param, key] of [["doc", "approvalTarget"], ["notice", "noticeTarget"]]) {
+  const value = query.get(param) || "";
+  if (staffLink && /^[1-9][0-9]*$/.test(value)) sessionStorage.setItem(key, value);
+}
+try {
+  S.config = await api("/api/config");
+} catch (e) {
+  notify(e.message);
+}
+if (staffLink) {
+  history.replaceState(null, "", location.pathname);
+  try {
+    const user = await api("/api/me");
+    if (user.role === "student") await leave();
+    else S.user = user;
+  } catch { /* Anonymous arrivals sign in below. */ }
+  if (S.user) await openLanding();
+  else {
+    await board();
+    login("staff");
+  }
+} else await board();

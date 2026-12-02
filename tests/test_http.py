@@ -90,10 +90,12 @@ class HttpWorkflow(unittest.IsolatedAsyncioTestCase):
 
     async def test_polling_does_not_extend_kiosk_session(self):
         await self.login("2601")
+        touched = now()
         with database(True) as con:
-            con.execute("UPDATE sessions SET touched=?", (now() - 119,))
-        self.assertEqual((await self.client.get("/api/docs")).status, 200)
-        with patch.object(identity, "now", return_value=now() + 2):
+            con.execute("UPDATE sessions SET touched=?", (touched,))
+        with patch.object(identity, "now", return_value=touched + 29):
+            self.assertEqual((await self.client.get("/api/docs")).status, 200)
+        with patch.object(identity, "now", return_value=touched + 30):
             self.assertEqual((await self.client.get("/api/docs")).status, 401)
 
     async def test_new_intake_retries_are_bound_to_the_original_file(self):

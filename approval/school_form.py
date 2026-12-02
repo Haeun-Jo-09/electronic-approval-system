@@ -20,19 +20,27 @@ ROWS, COLUMNS = 8, 8
 TOP, PITCH = 254, 54
 CONTENT_X = (42, 307)
 SUBJECT_X, SPACING = 328, 31
-SIGNATURE = (350, 139, 549, 176)
+SIGNATURE = (350, 52, 549, 89)
+LEGACY_SIGNATURE = (350, 139, 549, 176)
+WRITTEN_DATE = (350, 140, 549, 175)
+STANDARD_SUBJECTS = (
+    "수학", "과학", "역사", "한국사", "중국어", "Capstone Project", "대회준비", "토플", "SAT", "AP", "신앙", "기타",
+)
 NUMBER = (43, 140, 139, 175)
 NAME = (160, 140, 321, 175)
 MARKERS = ((25, 24), (570, 24), (25, 818), (570, 818))
 RESCAN = "지정 양식의 네 모서리가 모두 보이도록 똑바로 다시 스캔해 주세요."
 
 
-def groups(subjects):
+def groups(subjects, version=2):
+    if version == 2:
+        subjects = ([name for name in STANDARD_SUBJECTS if name in subjects]
+                    + [name for name in subjects if name not in STANDARD_SUBJECTS])
     return [subjects[n:n + COLUMNS] for n in range(0, len(subjects), COLUMNS)]
 
 
-def layout_code(subjects):
-    raw = json.dumps(["DICS-subjects-A4", 1, subjects], ensure_ascii=False).encode()
+def layout_code(subjects, version=2):
+    raw = json.dumps(["DICS-subjects-A4", version, subjects], ensure_ascii=False).encode()
     return "10110" + "".join(f"{b:08b}" for b in hashlib.sha256(raw).digest()[:4])
 
 
@@ -56,7 +64,25 @@ def cell(page, box):
     page.draw_rect(pdf.Rect(box), color=(.66, .69, .72), width=.6)
 
 
-def render(subjects, number="", name=""):
+def subject_key(page, labels):
+    # Numbers repeat above the bubbles and beside the full names. This leaves
+    # space for long titles such as Capstone Project without tiny print.
+    for i, label in enumerate(labels):
+        column_x = SUBJECT_X + SPACING * i
+        text(page, column_x - 3, 241, str(i + 1), 11)
+        x, y = 39 + (i % 2) * 263, 712 + (i // 2) * 20
+        text(page, x, y, str(i + 1) + ".", 10)
+        start = 0
+        for end in range(1, len(label) + 1):
+            line = label[start:end]
+            if pdf.get_text_length(line, fontname=font_for(line), fontsize=9) > 242:
+                text(page, x + 16, y, line[:-1], 9)
+                y += 10
+                start = end - 1
+        text(page, x + 16, y, label[start:], 9)
+
+
+def render(subjects, number="", name="", classroom=""):
     with pdf.open() as doc:
         for labels in groups(subjects):
             page = doc.new_page(width=W, height=H)
@@ -68,17 +94,17 @@ def render(subjects, number="", name=""):
                 if bit == "1":
                     x = 42 + 7 * i
                     page.draw_rect((x, 94, x + 4, 101), color=None, fill=(0, 0, 0))
-            for label, field in (("학번", NUMBER), ("학생 이름", NAME), ("컴퓨터감독자(학생리더) 서명", SIGNATURE)):
-                text(page, field[0], 130, label, 10)
+            for label, field in (("컴퓨터감독자(학생리더) 서명", SIGNATURE), ("학번", NUMBER),
+                                 ("학생 이름", NAME), ("작성일", WRITTEN_DATE)):
+                text(page, field[0], field[1] - 8, label, 10)
                 cell(page, (field[0] - 2, field[1] - 2, field[2] + 2, field[3] + 2))
             value_text(page, NUMBER, number)
             value_text(page, NAME, name)
-            text(page, 39, 201, "한 줄에 활동 하나를 적고, 오른쪽에서 해당 과목 한 칸을 진하게 칠하세요.", 10)
+            text(page, 39, 188, "학년(반)  " + (classroom or "____________"), 9)
+            text(page, 39, 206, "아래 과목표에서 번호를 찾고, 활동마다 오른쪽 번호 한 칸을 칠하세요.", 9)
             text(page, 39, 241, "활동 내용", 13)
-            for i, label in enumerate(labels):
-                x = SUBJECT_X + SPACING * i
-                for j in range(0, len(label), 4):
-                    text(page, x - 13, 221 + (j // 4) * 10, label[j:j + 4], 7)
+            text(page, 320, 221, "과목(목적) 번호", 10)
+            subject_key(page, labels)
             for r in range(ROWS):
                 y = TOP + PITCH * r
                 cell(page, (39, y, 556, y + PITCH))
@@ -87,8 +113,10 @@ def render(subjects, number="", name=""):
                         (SUBJECT_X + SPACING * j, y + PITCH / 2), 5.4, color=(.30, .34, .39),
                         width=.8
                     )
-            text(page, 39, 725, "여러 과목에 해당하면 같은 활동을 과목별로 나누어 적으세요.", 10)
-            text(page, 39, 745, "교장 선생님의 최종 승인 뒤에 승인된 내용만 사용할 수 있습니다.", 10)
+            page.draw_line((314, TOP), (314, TOP + ROWS * PITCH), color=(.66, .69, .72), width=.6)
+            text(page, 39, 700, "과목(목적) 번호표", 10)
+            text(page, 39, 799, "여러 과목에 해당하면 같은 활동을 과목별로 나누어 적으세요.", 9)
+            text(page, 39, 814, "사용 기한은 교장 선생님의 최종 승인 시점부터 7일입니다.", 9)
         return doc.tobytes(garbage=4, deflate=True, no_new_id=True)
 
 
@@ -206,8 +234,7 @@ def check_name(region, expected):
         raise Issue("학생 이름과 학번이 명단과 일치하는지 확인하고 종이를 다시 스캔해 주세요.")
 
 
-def signature_present(gray):
-    region = _region(gray, SIGNATURE)
+def signature_present(region):
     mask = _ink(region, 155)
     if not mask.getbbox() or mask.histogram()[255] > region.width * region.height * .40:
         return False
@@ -268,7 +295,7 @@ def _content(gray, r):
     }
 
 
-def parse_page(gray, grouped, page_no):
+def identify_page(gray, layouts):
     code = ""
     for i in range(37):
         x = 42 + i * 7
@@ -279,40 +306,63 @@ def parse_page(gray, grouped, page_no):
             code += "0"
         else:
             raise Issue(RESCAN)
-    if code not in grouped:
+    if code not in layouts:
         raise Issue("현재 학교의 과목 양식이 아닙니다. 새 양식에 작성하고 다시 스캔해 주세요.")
-    labels = grouped[code]
+    return layouts[code]
+
+
+def parse_page(gray, labels, page_no, review=None, changes=None):
     lines = []
     for r in range(ROWS):
         marks = []
+        unclear = False
         for j, label in enumerate(labels):
             x, y = SUBJECT_X + SPACING * j, TOP + PITCH * (r + .5)
             area = _region(gray, (x - 3, y - 3, x + 3, y + 3))
             if _ratio(area, 158) >= .65:
                 marks.append(label)
             elif _ratio(area, 236) > .09:
-                raise Issue(f"{page_no + 1}쪽 {r + 1}줄의 과목 표시가 흐립니다. 진하게 칠하고 다시 스캔해 주세요.")
+                unclear = True
         content = _content(gray, r)
-        if not marks and not content:
+        if not marks and not content and not unclear:
             continue
-        if len(marks) != 1 or not content:
-            raise Issue(f"{page_no + 1}쪽 {r + 1}줄의 활동 내용과 과목 표시 한 칸을 확인하고 다시 스캔해 주세요.")
-        lines.append(dict(content, subject=marks[0], page=page_no))
+        key = f"{page_no}:{r}"
+        corrected = (changes or {}).get(key)
+        if corrected is not None and (not content or corrected not in labels):
+            raise Issue("원본에 활동이 있는 줄에서 해당 양식의 과목을 선택해 주세요.")
+        if not content:
+            raise Issue(f"{page_no + 1}쪽 {r + 1}줄의 활동 내용을 확인하고 다시 스캔해 주세요.")
+        if (len(marks) != 1 or unclear) and corrected is None:
+            if review is None:
+                raise Issue(f"{page_no + 1}쪽 {r + 1}줄의 과목 표시 한 칸을 확인해 주세요.")
+            review.append(key)
+        lines.append(dict(content, subject=corrected or (marks[0] if len(marks) == 1 and not unclear else ""),
+                          page=page_no, row=r, allowed=labels))
     return lines
 
 
-def read_scan(content, filename, subjects, student_hint):
+def read_scan(content, filename, subjects, student_hint, review=None, changes=None, verified=False):
     body, title, _, _ = scans.scan(content, filename, read=False)
-    grouped = {layout_code(g): g for g in groups(subjects)}
+    layouts = {layout_code(labels, version): (labels, signature)
+               for version, signature in ((1, LEGACY_SIGNATURE), (2, SIGNATURE))
+               for labels in groups(subjects, version)}
     lines = []
     identity_fields = []
     with pdf.open(stream=body, filetype='pdf') as scanned, pdf.open() as normalized:
         for i, page in enumerate(scanned):
             image = _aligned(page)
             gray = image.convert("L")
-            page_lines = parse_page(gray, grouped, i)
-            if i == 0 and not signature_present(gray):
-                raise Issue("학생리더의 서명이 없거나 흐립니다. 종이 서명을 확인하고 다시 스캔해 주세요.")
+            labels, signature = identify_page(gray, layouts)
+            page_lines = parse_page(gray, labels, i, review, changes)
+            sig = _region(gray, signature)
+            if i == 0 and not signature_present(sig):
+                light = _ink(sig, 228)
+                box = light.getbbox()
+                if (review is None or not box or light.histogram()[255] < 28
+                        or box[2] - box[0] < 14 or box[3] - box[1] < 4):
+                    raise Issue("학생리더의 서명이 없거나 흐립니다. 종이 서명을 확인하고 다시 스캔해 주세요.")
+                if not verified:
+                    review.append("signature")
             number = number_from_page(gray, student_hint)
             identity_fields.append((number, _region(gray, NAME)))
             lines.extend(page_lines)

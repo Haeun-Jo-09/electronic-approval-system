@@ -20,6 +20,8 @@ import {
 } from "./ui.js";
 
 import { displaySchool } from "./subject-work.js";
+import { accountEditor, schoolSettings } from "./admin-work.js";
+import { manualNoticeButton } from "./push.js";
 
 const eventNames = {
   submit: "제출 완료",
@@ -51,12 +53,45 @@ async function scanPayload(f) {
   return { file: data.split(",")[1], filename: f.name };
 }
 export function newScan() {
-  if (S.user?.role === "student") return scannerIntake();
+  if (S.user?.role === "student" || (!S.user && S.config.kiosk)) return scannerIntake();
   uploadIntake();
 }
-const templateLink = () => h("a", { class: "formlink", href: "/api/school/form.pdf", target: "_blank", rel: "noopener" }, "작성용 기안서 양식 열기 (PDF)");
+const templateLink = () => h("a", { class: "formlink", href: S.user ? "/api/school/form.pdf" : "/api/kiosk/form.pdf", target: "_blank", rel: "noopener" }, "작성용 기안서 양식 열기 (PDF)");
+const reviewRequest = () => {
+  const checkbox = input("checkbox");
+  return {checkbox, label: h("label", {class: "inlinefield"}, checkbox, "과목 표시나 서명을 관리자가 확인한 후 접수")};
+};
+async function finishIntake(receipt) {
+  close();
+  if (receipt.verification) {
+    const labels = {
+      core: "학생 정보 확인 대기",
+      review: "관리자 인식 확인 대기",
+      rescan: "재스캔 필요",
+    };
+    const notes = {
+      core: "학생 정보 연결이 복구되면 스캔을 다시 확인해요.",
+      review: "관리자가 스캔 원본을 확인하면 결재를 시작해요.",
+      rescan: "종이 기안서를 확인하고 다시 스캔해 주세요.",
+    };
+    modal(labels[receipt.verification], h("div", {class: "stack"},
+      h("p", {}, notes[receipt.verification]),
+      receipt.queue_id ? h("small", {}, "확인 번호 " + receipt.queue_id) : null,
+      btn("확인", close)));
+  } else if (!S.user) {
+    const timer = setTimeout(close, 30000);
+    modal("기안서 접수 완료", h("div", {class: "stack"},
+      h("p", {}, "로비에서 조회할 접수번호를 적어 두세요."),
+      h("strong", {class: "code"}, receipt.code), btn("확인", close)
+    ), () => clearTimeout(timer));
+  } else {
+    await openDocument(receipt.id);
+    notify("접수번호 " + receipt.code);
+  }
+}
+const intakePath = () => S.user ? "/api/docs" : "/api/kiosk/scan";
 function uploadIntake() {
-  const file = fileInput(),
+  const file = fileInput(), review = reviewRequest(),
     session = S.user;
   let nonce;
   file.addEventListener("change", () => {
@@ -70,7 +105,7 @@ function uploadIntake() {
         "이름과 학번을 확인하고, 활동 한 줄마다 과목 한 칸을 색칠하세요. 학생리더의 서명을 직접 받은 뒤 양식 전체를 스캔해 주세요.",
       ),
       templateLink(),
-      field("스캔 파일 (PDF·JPG·PNG, 최대 12MB)", file),
+      field("스캔 파일 (PDF·JPG·PNG, 최대 12MB)", file), review.label,
     ],
     "접수하기",
     async () => {
@@ -78,10 +113,8 @@ function uploadIntake() {
       try {
         const data = await scanPayload(file.files[0]);
         if (S.user !== session) return;
-        const d = await api("/api/docs", { ...data, nonce });
-        close();
-        await openDocument(d.id);
-        notify("접수번호 " + d.code);
+        const d = await api(intakePath(), { ...data, nonce, review: review.checkbox.checked });
+        if (S.user === session && form.isConnected) await finishIntake(d);
       } finally {
         file.disabled = false;
       }
@@ -90,7 +123,7 @@ function uploadIntake() {
   modal("기안서 접수", form);
 }
 function scannerIntake() {
-  const session = S.user;
+  const session = S.user, review = reviewRequest();
   const controller = new AbortController();
   let payload, nonce, busy = false;
   const preview = h("div", {class: "scan-preview"});
@@ -98,7 +131,7 @@ function scannerIntake() {
   const scan = btn("스캔 시작", capture, "btn");
   const confirm = btn("확인 후 제출", submit, "btn");
   const upload = btn("기존 파일로 접수", uploadIntake);
-  const body = h("div", {class: "stack"}, status, templateLink(), preview, actions(scan, confirm, upload));
+  const body = h("div", {class: "stack"}, status, templateLink(), preview, review.label, actions(scan, confirm, session ? upload : null));
   const active = () => !controller.signal.aborted && S.user === session && body.isConnected;
   function controls(working) {
     busy = working;
@@ -143,19 +176,30 @@ function scannerIntake() {
     if (busy || !payload || !active()) return;
     controls(true);
     try {
-      const receipt = await api("/api/docs", {...payload, nonce});
+      const receipt = await api(intakePath(), {...payload, nonce, review: review.checkbox.checked});
       if (!active()) return;
-      close();
-      await openDocument(receipt.id);
-      if (S.user === session) notify("접수번호 " + receipt.code);
+      await finishIntake(receipt);
     } catch (e) {
       if (active()) status.textContent = e.message;
     } finally {
       if (active()) controls(false);
     }
   }
+  let idleTimer;
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (active()) { close(); notify("30초 동안 사용하지 않아 스캔 화면을 닫았어요."); }
+    }, 30000);
+  };
+  if (!session) {
+    for (const event of ["pointerdown", "keydown", "input", "scroll"])
+      body.addEventListener(event, resetIdle, {capture: true, passive: true});
+    resetIdle();
+  }
   controls(false);
   modal("기안서 접수", body, () => {
+    clearTimeout(idleTimer);
     controller.abort();
     payload = null;
     preview.replaceChildren();
@@ -622,7 +666,7 @@ function staffForm(config) {
     actionForm(
       [
         field("표시 이름", name),
-        field("학교 이메일 · 알림 수신", email),
+        field(config.demo ? "이메일" : "개인 Gmail 주소", email),
         ...(config.demo
           ? [field("테스트 ID", login), field("테스트 비밀번호", password)]
           : []),
@@ -654,7 +698,7 @@ function routeEditor(config, r) {
       "select",
       { required: true },
       opt("", "담당자 선택"),
-      config.staff.map((s) => opt(s.id, s.label + " · " + s.login)),
+      config.staff.filter(s => s.active).map((s) => opt(s.id, s.label + " · " + s.login)),
     );
     if (uid) sel.value = uid;
     const row = h(
@@ -698,47 +742,6 @@ function routeEditor(config, r) {
     ),
   );
 }
-function grantForm(c) {
-  const pick = () =>
-    h(
-      "select",
-      { required: true },
-      opt("", "담당자 선택"),
-      c.staff.map((s) => opt(s.id, s.label)),
-    );
-  const p = pick(),
-    d = pick(),
-    start = input("datetime-local", { required: true }),
-    end = input("datetime-local", { required: true }),
-    why = input("text", { required: true }),
-    ref = input("text", { required: true });
-  modal(
-    "기간 한정 대리 지정",
-    actionForm(
-      [
-        field("원 담당자", p),
-        field("대리 승인자", d),
-        field("시작 (현재 기기 시간)", start),
-        field("종료 (현재 기기 시간)", end),
-        field("장기 업무 수행 곤란 사유", why),
-        field("학교 승인 근거", ref),
-      ],
-      "지정",
-      async () => {
-        await api("/api/admin/delegates", {
-          principal: +p.value,
-          deputy: +d.value,
-          starts: Math.floor(new Date(start.value) / 1000),
-          ends: Math.floor(new Date(end.value) / 1000),
-          reason: why.value,
-          authority: ref.value,
-        });
-        close();
-        await settings();
-      },
-    ),
-  );
-}
 export async function settings() {
   const epoch = enter("admin");
   try {
@@ -757,7 +760,8 @@ export async function settings() {
         "p",
         { class: "listline" },
         h("b", {}, s.label),
-        h("small", {}, " · " + s.login),
+        h("small", {}, " · " + s.email + (s.active ? "" : " · 비활성")),
+        btn("계정 수정", () => accountEditor(s, c.demo, settings)),
       ),
     );
     const routes = c.routes.map((r) =>
@@ -807,7 +811,7 @@ export async function settings() {
               {},
               h("td", { class: "code" }, a.code),
               h("td", {}, a.label),
-              h("td", {}, a.kind === "reminder" ? "2시간 경과" : "결재 배정"),
+              h("td", {}, a.kind.startsWith("reminder") ? "결재 지연" : "결재 배정"),
               h(
                 "td",
                 {},
@@ -820,34 +824,6 @@ export async function settings() {
         ),
       ),
     );
-    const grants = c.grants.map((g) =>
-      h(
-        "div",
-        { class: "listline" },
-        g.principal_name + " → " + g.deputy_name,
-        h(
-          "p",
-          { class: "note" },
-          fmt(g.starts) +
-            " ~ " +
-            fmt(g.ends) +
-            " · " +
-            g.reason +
-            " · " +
-            g.authority,
-        ),
-        g.revoked
-          ? "해제됨"
-          : btn("지정 해제", async () => {
-              try {
-                await api("/api/admin/delegates", { revoke: g.id });
-                await settings();
-              } catch (e) {
-                notify(e.message);
-              }
-            }),
-      ),
-    );
     main.replaceChildren(
       h(
         "div",
@@ -855,6 +831,7 @@ export async function settings() {
         h("h1", {}, "운영 설정"),
         btn("문서 목록", portal),
       ),
+      ...schoolSettings(c, section, settings),
       h(
         "div",
         { class: "admincols" },
@@ -877,22 +854,7 @@ export async function settings() {
           "2시간 이상 대기 중인 기안서 " + c.overdue + "건 · 최근 알림 100건",
         ),
         deliveries,
-        btn("새로고침", settings),
-      ),
-      section(
-        "대리 승인",
-        c.delegation
-          ? h(
-              "div",
-              {},
-              ...grants,
-              btn("대리 지정", () => grantForm(c)),
-            )
-          : h(
-              "p",
-              { class: "muted" },
-              "학교 정책에 따라 현재 사용하지 않습니다.",
-            ),
+        actions(manualNoticeButton(c), btn("새로고침", settings)),
       ),
     );
   } catch (e) {

@@ -87,6 +87,8 @@ def committed_marks(con, doc_id):
         (doc_id,),
     ):
         marks.extend(json.loads(row[0]))
+    for row in con.execute("SELECT marks FROM administrative_marks WHERE doc=? ORDER BY event_id", (doc_id,)):
+        marks.extend(json.loads(row[0]))
     return marks
 
 
@@ -149,12 +151,14 @@ def _advance(con, doc, task, result, t):
     stage, status = doc["step"], "pending"
     next_kind = None
     if task["kind"] == "subject":
-        pending, approved = con.execute(
-            """SELECT SUM(state='pending'),SUM(state='approved') FROM approval_tasks
-               WHERE doc=? AND kind='subject'""", (doc["id"],)
+        pending = con.execute(
+            "SELECT 1 FROM approval_tasks WHERE doc=? AND kind='subject' AND state='pending' LIMIT 1",
+            (doc["id"],),
         ).fetchone()
         if not pending:
-            if approved:
+            marks = committed_marks(con, doc["id"])
+            lines = con.execute("SELECT id,ink FROM approval_lines WHERE doc=?", (doc["id"],))
+            if any(not line_cancelled(line, marks) for line in lines):
                 next_kind, stage = "manager", 2
             else:
                 status = "rejected"
@@ -168,6 +172,10 @@ def _advance(con, doc, task, result, t):
            since=CASE WHEN step<>? OR status<>? THEN ? ELSE since END WHERE id=?""",
         (status, stage, t, stage, status, t, doc["id"]),
     )
+    if status in ("approved", "rejected"):
+        con.execute("""INSERT INTO school_status(doc,approved_at) VALUES(?,?)
+            ON CONFLICT(doc) DO UPDATE SET approved_at=excluded.approved_at,reapproval=0""",
+            (doc["id"], t if status == "approved" else None))
     if next_kind:
         con.execute(
             """UPDATE approval_tasks SET state='pending',started=?
@@ -177,7 +185,8 @@ def _advance(con, doc, task, result, t):
         next_task = con.execute(
             "SELECT * FROM approval_tasks WHERE doc=? AND kind=?", (doc["id"], next_kind)
         ).fetchone()
-        notify(con, next_task)
+        if next_task and next_task["state"] == "pending":
+            notify(con, next_task, "assigned" if next_task["version"] == 1 else "assigned_reset_" + str(next_task["version"]))
 
 
 def act(user, doc_id, data):
@@ -241,9 +250,7 @@ def act(user, doc_id, data):
             """UPDATE approval_tasks SET state=?,marks=?,reason=?,version=?,finished=?,event_id=?
                WHERE id=?""", (result, encoded, reason, version, t, event_id, task["id"])
         )
-        con.execute(
-            """UPDATE outbox SET state='cancelled',lease=NULL WHERE doc=? AND step=?
-               AND state IN ('queued','sending','failed')""", (doc_id, task["id"])
-        )
+        from .school_admin import cancel
+        cancel(con, doc_id, task["id"])
         _advance(con, doc, task, result, t)
         return {"ok": True, "version": version}

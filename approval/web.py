@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import multiprocessing
+from functools import partial
 from concurrent.futures import ProcessPoolExecutor
 import json
 import logging
@@ -147,6 +148,7 @@ async def docs(req):
                 req.query.get("q", "")[:160],
                 req.query.get("status", ""),
                 page_number(req),
+                dict(req.query),
             )
         )
     if u["role"] not in ("admin", "student"):
@@ -155,9 +157,11 @@ async def docs(req):
         data = await payload(req)
         raw = scans.upload(data)
         d = await pdf_job(
-            req, school_intake.submit, u, data.get("nonce"), raw, data.get("filename"),
+            req, partial(school_intake.submit, allow_queue=True, manual_review=data.get("review") is True), u, data.get("nonce"), raw, data.get("filename"),
             req.cookies.get("dics_session"),
         )
+    if d.get("verification"):
+        return web.json_response(d, status=202)
     return web.json_response({"id": d["id"], "code": d["code"]}, status=201)
 
 
@@ -264,22 +268,25 @@ async def manage(req):
 
 
 async def static(req):
-    filename = req.match_info.get("file", "index.html")
-    if filename not in ("index.html", "ui.js", "work.js", "subject-work.js", "style.css", "mark.svg"):
+    filename = req.match_info.get("file") or ("index.html" if req.path == "/" else req.path.lstrip("/"))
+    if filename not in ("index.html", "ui.js", "work.js", "subject-work.js", "style.css", "mark.svg", "push.js", "reports.js", "admin-work.js",
+                        "manifest.webmanifest", "sw.js", "pwa-192.png", "pwa-512.png"):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / filename)
 
 
 async def worker_context(app):
-    async def run():
+    from . import backups
+
+    async def run(task):
         while True:
             try:
-                await asyncio.to_thread(notifications.tick)
+                await asyncio.to_thread(task)
             except Exception:
-                LOG.exception("notification worker failed")
+                LOG.exception("Worker failed: %s", task.__name__)
             await asyncio.sleep(30)
 
-    job = asyncio.create_task(run())
+    job = asyncio.gather(*(run(task) for task in (notifications.tick, school_intake.retry_due, backups.daily)))
     yield
     job.cancel()
     with contextlib.suppress(asyncio.CancelledError):
@@ -310,6 +317,8 @@ def app(origin=None, worker=True):
     application[LOCK] = asyncio.Semaphore(2)
     routes = [
         web.get("/", static),
+        web.get("/sw.js", static),
+        web.get("/manifest.webmanifest", static),
         web.get("/assets/{file}", static),
         web.get("/api/board", public),
         web.get("/api/school/form.pdf", school_form),
@@ -325,6 +334,8 @@ def app(origin=None, worker=True):
         web.get("/api/admin", manage),
         web.post("/api/admin/{op}", manage),
     ]
+    from . import school_web
+    school_web.register(application)
     application.add_routes(routes)
     application.cleanup_ctx.append(pool_context)
     if worker:

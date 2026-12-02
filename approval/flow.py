@@ -182,7 +182,7 @@ def submit(user, nonce, scan_result):
             )
         else:
             match = bool(known and labels and set(labels) == {norm(known[1])})
-            owner = identity.remember(con, numbers[0], *known) if match else None
+            owner = identity.remember(con, numbers[0], *known[:2]) if match else None
         candidates = route_matches(con, name, extracted)
         issues = []
         if not match:
@@ -255,7 +255,7 @@ def manual(user, doc_id, data):
         raise Issue("DICS-Core에서 확인된 학번을 입력해 주세요.")
     with database(True) as con:
         d = awaiting_classification(con, doc_id, data)
-        owner = identity.remember(con, number, *profile)
+        owner = identity.remember(con, number, *profile[:2])
         if d["owner"] and d["owner"] != owner:
             raise Issue("기존 학생과 다른 학번입니다. 본인 문서로 다시 접수해 주세요.")
         assign(con, doc_id, data.get("route"), owner, user["id"])

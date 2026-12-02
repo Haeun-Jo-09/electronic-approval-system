@@ -186,7 +186,8 @@ small {
   background: currentColor;
   border-radius: 50%;
 }
-.status.pending {
+.status.pending,
+.status.reapproval {
   color: #245ba4;
   background: #eaf2ff;
 }
@@ -198,7 +199,8 @@ small {
   color: #16634b;
   background: #e5f5eb;
 }
-.status.rejected {
+.status.rejected,
+.status.withdrawn {
   color: #a23c51;
   background: #fbeef1;
 }
@@ -670,3 +672,5 @@ summary {
 .stage-name { display: block; margin-top: .25rem; }
 .mark-list { list-style: none; padding: 0; margin: 0; }
 .mark-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding-block: 4px; }
+
+[hidden] { display: none !important; }

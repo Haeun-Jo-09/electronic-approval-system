@@ -1,6 +1,6 @@
 # Decision register · 결정 기록
 
-> **Current rules · 현행 기준** — For newly submitted computer-lab forms, use the December 1 agreements below and the [workflow](workflow.md). / 신규 컴퓨터실 기안에는 아래 12월 1일 합의 및 [결재 흐름](workflow.md)을 적용한다.
+> **Current rules · 현행 기준** — For newly submitted computer-lab forms, apply the December 2 [school approval rules](current-approval.md) and the [workflow](workflow.md). / 신규 컴퓨터실 기안에는 12월 2일 [현행 기안서 규칙](current-approval.md)과 [결재 흐름](workflow.md)을 적용한다.
 
 ## 2026-11-26 proposed direction · 초기 운영 방향
 
@@ -48,6 +48,18 @@ These are the requested rules and reversible prototype defaults. School sign-off
 
 School-specific staff accounts, class assignments and matching against the actual printed form still require operating data. D05 reminder preferences and D06 delegation policy remain as recorded above. / 실제 교직원 계정·학년반별 수업 배정과 인쇄 양식의 판독 확인에는 학교 운영자료가 필요하다. D05 알림 운영값과 D06 대리 결재 정책은 기존 결정 기록을 따른다.
 
+## 2026-12-02 school approval rules · 학교 운영 규칙 확정
+
+These decisions supersede earlier entries for the subject-based school form. / 아래 사항을 과목별 학교 기안서에 우선 적용한다.
+
+| ID | Decision · 결정 |
+|---|---|
+| D01–D03 | Student history spans one rolling month. The public list exposes receipt-level progress. A principal’s final approval lasts seven days. Completed decisions are locked and only an administrator can restart review. / 학생은 본인 최근 한 달 이력을, 공용 로비는 접수번호별 진행 현황을 표시한다. 교장 최종 승인부터 7일간 유효하다. 결재 완료 후에는 관리자만 재결재를 요청할 수 있다. |
+| D04 | An administrator can resolve an ambiguous mark against the retained original. Blank signatures and identity mismatches require a rescan. CORE outages leave filings waiting for verification. / 모호한 표시는 관리자가 보존된 원본과 대조해 보정한다. 서명 누락·신원 불일치는 재스캔하고 CORE 장애 시 검증 대기로 둔다. |
+| D05 | In-app notices and opt-in Web Push deliver assignments and repeated reminders with role-specific weekday/weekend intervals. Administrators can send manual notices. / 시스템 알림과 선택한 휴대폰 푸시로 배정과 미결재를 안내한다. 평일·주말과 결재자에 따라 재알림 주기를 달리하고 관리자가 추가 발송할 수 있다. |
+| D06 | On a staff change the administrator reassigns the class/subject and its pending tasks. Completed decisions retain their reviewer. / 교사 변경 시 관리자가 학급·과목과 미결재 건을 새 교사에게 배정한다. 기존 확정 건의 결재자는 보존한다. |
+
+See the [current rules · 현행 규칙](current-approval.md) for timing, role access, administrative actions and reporting. / 기한·권한·관리자 처리·통계의 세부 동작은 현행 규칙을 따른다.
 ## D04 paper form fields · 학교 종이 기안서 항목
 
 On the school’s HWP form, enter the student number and name in the row below the existing supervisor signature field. Mark one subject or activity for each written entry. If two subjects share an activity, write it twice and mark one subject each time. / 학교 한글 양식에서는 기존 감독자(학생리더) 서명란 아래에 학번과 이름을 적는다. 내용 한 줄마다 해당 과목·활동 하나를 표시한다. 한 활동이 두 과목에 해당하면 두 줄로 나누어 각각 표시한다.

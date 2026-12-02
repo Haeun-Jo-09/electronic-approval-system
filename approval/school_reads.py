@@ -49,7 +49,7 @@ def subject_results(doc_status, tasks, lines, marks):
         cancelled = has_marks and all(
             subjects.line_cancelled(line, by_line[line["id"]]) for line in subject_lines
         )
-        if doc_status == "rejected" or state == "rejected" or cancelled:
+        if doc_status in ("rejected", "expired", "withdrawn") or state == "rejected" or cancelled:
             use = "denied"
         elif doc_status == "approved":
             use = "partial" if has_marks else "allowed"
@@ -86,6 +86,8 @@ def committed_projections(con, doc_ids):
         con, f"SELECT * FROM approval_lines WHERE doc IN ({placeholders}) ORDER BY id", doc_ids
     ):
         line_groups[line["doc"]].append(line)
+    for item in rows(con, f"SELECT doc,marks FROM administrative_marks WHERE doc IN ({placeholders}) ORDER BY event_id", doc_ids):
+        mark_groups[item["doc"]].extend(json.loads(item["marks"]))
     return {
         doc_id: (group, line_groups[doc_id], mark_groups[doc_id])
         for doc_id, group in task_groups.items()
@@ -109,6 +111,8 @@ def private_projection(con, doc, user):
            WHERE doc=? AND uid=? AND state='pending' ORDER BY id""",
         (doc["id"], user["id"]),
     )
+    if doc["status"] != "pending":
+        mine = []
     for task in mine:
         task["marks"] = json.loads(task["marks"])
     visible_lines = []
@@ -129,11 +133,13 @@ def decision_events(con, doc, user):
     events = rows(
         con,
         """SELECT e.rev,e.step,e.action,a.label actor,e.actor actor_id,
-                  p.label principal,e.delegation,e.reason,e.at,t.kind,t.subject,
-                  CASE WHEN e.action='approve' AND t.marks<>'[]' THEN '일부 승인' END label
+                  p.label principal,e.delegation,e.reason,e.at,COALESCE(t.kind,old.kind) kind,COALESCE(t.subject,old.subject) subject,
+                  CASE WHEN e.action='approve' AND COALESCE(t.marks,a0.marks)<>'[]' THEN '일부 승인' END label, a0.event_id IS NOT NULL archived
            FROM events e JOIN users a ON a.id=e.actor
            LEFT JOIN users p ON p.id=e.principal
            LEFT JOIN approval_tasks t ON t.event_id=e.id
+           LEFT JOIN decision_archive a0 ON a0.event_id=e.id
+           LEFT JOIN approval_tasks old ON old.id=a0.task
            WHERE e.doc=? ORDER BY e.id DESC""",
         (doc["id"],),
     )
@@ -147,7 +153,8 @@ def decision_events(con, doc, user):
     for event in events:
         actor = event.pop("actor_id")
         if (
-            event["kind"]
+            user["role"] != "admin"
+            and event["kind"]
             and actor != user["id"]
             and doc["owner"] != user["id"]
             and level <= LEVEL[event["kind"]]

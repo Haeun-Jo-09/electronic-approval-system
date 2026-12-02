@@ -1,5 +1,18 @@
 # Current handoff · 현재 인수인계
 
+## Current school approval release · 현행 학교 기안서 변경
+
+| Field · 항목 | Checkpoint · 재개 지점 |
+|---|---|
+| Work · 작업 | School approval operations on `feature/school-approval-rules`, based on `lobby-scan` at `8539b58`. / `lobby-scan`의 `8539b58`을 기준으로 기안서 전산화 운영 기능을 구현했다. |
+| Policy · 운영 기준 | See the [school approval rules · 현행 기안서 규칙](current-approval.md) for intake, locked decisions, reapproval, expiry, history and notifications. / 검증 대기·결재 확정·재결재·만료·조회·알림 기준을 정리했다. |
+| Verification · 검증 | All 68 automated tests passed, including Korean OCR, old and new printed forms, concurrent decisions, reapproval, reports, push scheduling and backup restoration. Chromium passed at 390 px and 1280 px with a simulated lobby scanner. / 한글 OCR, 신·구 출력 양식, 동시 결재, 재결재, 통계, 알림 일정, 백업 복원을 포함한 자동 테스트 68개가 통과했다. 모의 로비 스캐너로 모바일·데스크톱 너비에서 Chromium 화면 검증을 마쳤다. |
+| Windows demo · Windows 데모 | The local service started on Windows. The daily backup sync failure was reproduced with a write-access regression test and fixed. Verify a daily snapshot on Windows with the updated build during the next rehearsal. / Windows에서 로컬 서비스가 시작됐다. 일별 백업 동기화 오류는 쓰기 권한 회귀 테스트로 재현하고 수정했다. 다음 시연에서 수정본으로 Windows 백업 저장을 확인한다. |
+| CORE connection · CORE 연결 | Use the [connection check](operations.md#verify-core-access--core-접속-점검) after the school provides its server configuration and provisions the lookup. Live school account sign-in and class verification remain pending. / 학교가 서버에 CORE 설정 및 단건 조회를 구성하면 [접속 점검](operations.md#verify-core-access--core-접속-점검)을 실행한다. 실제 학교 계정 로그인과 학급 대조는 아직 확인하지 않았다. |
+| School setup · 학교 설정 | Configure CORE, authorized Gmail accounts, HTTPS, Web Push, private backup storage and class assignments. Rehearse a printed form on the school scanner and mobile delivery before rollout. / 운영 전 CORE·승인된 Gmail·HTTPS·푸시·비공개 백업 경로·학급별 담당자를 설정한다. 학교 스캐너로 인쇄 양식 판독과 실제 휴대폰 수신을 점검한다. [Operations · 운영 안내](operations.md) |
+
+## Previous milestone · 이전 인수인계
+
 | Field · 항목 | Checkpoint · 재개 지점 |
 |---|---|
 | Work · 작업 | `feature/subject-decisions`, based on the `lobby-scan` Windows scanner branch at `e4d1266`. / Windows 스캐너를 포함하는 `lobby-scan`의 `e4d1266`을 기준으로 과목별 결재를 구현했다. |

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 
 from aiohttp import web
 from playwright.async_api import async_playwright, expect
@@ -10,7 +11,7 @@ from approval.web import app, ORIGIN
 from tests.support import Fixture
 
 
-async def check_scanner(page, button, fixture):
+async def check_scanner(page, button, fixture, kiosk=False):
     import base64
     from http.server import ThreadingHTTPServer
     from threading import Thread
@@ -28,8 +29,9 @@ async def check_scanner(page, button, fixture):
     worker = Thread(target=server.serve_forever)
     worker.start()
     posts = []
+    endpoint = origin + ("/api/kiosk/scan" if kiosk else "/api/docs")
     page.on("request", lambda r: posts.append(r.post_data_json)
-            if r.url == origin + "/api/docs" and r.method == "POST" else None)
+            if r.url == endpoint and r.method == "POST" else None)
     try:
         await expect(button("확인 후 제출")).to_be_disabled()
         await button("스캔 시작").click()
@@ -41,7 +43,14 @@ async def check_scanner(page, button, fixture):
         await expect(button("확인 후 제출")).to_be_enabled()
         assert not posts
         await button("확인 후 제출").click()
-        await expect(page.locator("#toast")).to_contain_text("접수번호")
+        if kiosk:
+            await expect(page.get_by_role("heading", name="기안서 접수 완료")).to_be_visible()
+            await expect(page.locator("#dialog-body .code")).to_have_text(
+                re.compile(r"[A-Z0-9]{5}-[A-Z0-9]{5}")
+            )
+            await button("확인").click()
+        else:
+            await expect(page.locator("#toast")).to_contain_text("접수번호")
         await expect(preview).to_have_count(0)
         assert len(posts) == 1 and base64.b64decode(posts[0]["file"]) == final_page
     finally:
@@ -155,7 +164,7 @@ async def run():
                 page.get_by_label("과목별 상태").get_by_text("과학 거절", exact=True)
             ).to_be_visible()
             await page.clock.install()
-            await page.clock.fast_forward(121000)
+            await page.clock.fast_forward(31000)
             await expect(button("교직원 로그인")).to_be_visible()
             await expect(page.get_by_text("실험 장비 점검")).to_have_count(0)
             for person in ("teacher", "deputy", "principal"):
@@ -180,6 +189,18 @@ async def run():
             link = page.get_by_role("link", name="승인본 출력 · 다운로드")
             res = await page.request.get(origin + await link.get_attribute("href"))
             assert res.ok and (await res.body()).startswith(b"%PDF")
+            archive = page.get_by_role("link", name="보관본 PDF 다운로드")
+            res = await page.request.get(origin + await archive.get_attribute("href"))
+            assert res.ok and (await res.body()).startswith(b"%PDF")
+
+            await button("재결재 요청").click()
+            await page.get_by_label("처리 범위").select_option("stage")
+            await page.get_by_label("처리 대상").select_option("3")
+            await button("대상 확인").click()
+            await button("재결재 요청 확정").click()
+            await expect(page.get_by_text("재결재 · 교장 선생님 최종 결재 대기")).to_be_visible()
+            await expect(link).to_have_count(0)
+            await expect(page.get_by_text("재결재 전 이력", exact=False).first).to_be_visible()
             await button("목록으로").click()
             await button("운영 설정").click()
             await expect(
@@ -237,11 +258,44 @@ async def run():
             await page.unroute("**/api/docs")
             await student("기안서 제출")
             await check_scanner(page, button, f)
+            await button("목록으로").click()
+            await button("기안서 접수").click()
+            await button("기존 파일로 접수").click()
+            await page.locator('input[type="file"]').set_input_files({
+                "name": "Scan review.pdf", "mimeType": "application/pdf",
+                "buffer": f.school_pdf([("수학", "Class assignment")]),
+            })
+            await page.get_by_label("과목 표시나 서명을 관리자가 확인한 후 접수").check()
+            await button("접수하기").click()
+            await expect(page.get_by_role("heading", name="관리자 인식 확인 대기")).to_be_visible()
+            await button("확인").click()
+            await logout()
+            await staff("office", admin=True)
+            await button("운영 설정").click()
+            await button("인식 확인·보정").click()
+            await page.get_by_label("1쪽 · 1번째 줄").select_option("과학")
+            await button("확인 후 결재 시작").click()
+            await expect(button("인식 확인·보정")).to_have_count(0)
+            await button("이 브라우저를 로비 스캐너로 등록").click()
+            await button("로비 스캐너 등록").click()
+            await expect(button("로비 스캐너 등록 해제")).to_be_visible()
+            await logout()
+            await button("기안서 제출").click()
+            await expect(button("스캔 시작")).to_be_visible()
+            template = page.get_by_role("link", name="작성용 기안서 양식 열기 (PDF)")
+            res = await page.request.get(origin + await template.get_attribute("href"))
+            assert res.ok and (await res.body()).startswith(b"%PDF")
+            await expect(button("기존 파일로 접수")).to_have_count(0)
+            await page.clock.fast_forward(31000)
+            await expect(button("스캔 시작")).to_have_count(0)
+            await button("기안서 제출").click()
+            await check_scanner(page, button, f, kiosk=True)
+            await expect(button("교직원 로그인")).to_be_visible()
             assert not errors, errors
             await browser.close()
         print(
             "Browser acceptance passed: 390px and 1280px, private draft, subject refusal, idle clear, final PDF, "
-            "retried and changed uploads, lobby scanner preview and submission."
+            "retried uploads, lobby scanner, scoped reapproval, review correction and paired kiosk."
         )
     finally:
         await runner.cleanup()

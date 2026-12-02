@@ -1,3 +1,4 @@
+import hashlib
 import io
 import unittest
 from unittest.mock import patch
@@ -5,7 +6,7 @@ from unittest.mock import patch
 import pymupdf as pdf
 from PIL import Image
 
-from approval import school_form as form, school_intake as intake, school_roster
+from approval import queries, school_form as form, school_intake as intake, school_roster
 from approval.db import Issue, database
 from tests.support import Fixture
 
@@ -67,22 +68,23 @@ class PaperIntake(unittest.TestCase):
         with self.assertRaises(Issue):
             intake.submit(self.office, "nonce", self.sample(), "scanned.jpg")
 
+    @staticmethod
+    def draw_faint_signature(page):
+        x, y = form.SIGNATURE[:2]
+        page.draw_polyline([(x + dx, y + dy) for dx, dy in ((10, 12), (17, 22), (23, 11), (38, 20))],
+                           color=(.78,) * 3, width=2)
+
     def test_missing_or_blurry_signature(self):
         unsigned = self.sample(signature=False)
         self.assert_blocked(unsigned)
-        self.assert_blocked(
-            self.edit(
-                unsigned, lambda p: p.draw_polyline(
-                    [(360, 151), (367, 161), (373, 150), (388, 159)], color=(.78, ) * 3, width=2
-                )
-            )
-        )
+        self.assert_blocked(self.edit(unsigned, self.draw_faint_signature))
 
     def test_speckled_blank_signature_is_not_a_signature(self):
 
         def add_dust(page):
             for i in range(30):
-                x, y = 355 + (i * 17) % 181, 142 + (i * 11) % 31
+                x = form.SIGNATURE[0] + 5 + (i * 17) % 181
+                y = form.SIGNATURE[1] + 3 + (i * 11) % 31
                 page.draw_circle((x, y), .85, color=None, fill=(.1, .1, .1))
 
         self.assert_blocked(self.edit(self.sample(signature=False), add_dust))
@@ -117,7 +119,7 @@ class PaperIntake(unittest.TestCase):
 
     def test_class_and_catalog_identity(self):
         raw = self.sample()
-        self.config["classes"]["A"] = {"과학": "teacher", "수학": "deputy"}
+        self.config["classes"]["A"] = {"과학": "teacher", "수학": "deputy", "역사": "teacher"}
         school_roster.configure(self.config)
         self.assert_blocked(raw)
         raw = self.sample()
@@ -167,3 +169,56 @@ class PaperIntake(unittest.TestCase):
             intake.submit(self.student, "second", raw, "new.pdf")
         with database() as con:
             self.assertEqual(con.execute("SELECT count(*) FROM docs").fetchone()[0], 1)
+
+    def test_review_cannot_waive_missing_signature_or_add_a_row(self):
+        unsigned = self.sample(signature=False)
+        with self.assertRaises(Issue):
+            intake.submit(self.student, "unsigned", unsigned, "paper.pdf", allow_queue=True, manual_review=True)
+        faint = self.edit(unsigned, self.draw_faint_signature)
+        pending = intake.submit(self.student, "faint", faint, "paper.pdf", allow_queue=True)
+        self.assertEqual(pending["verification"], "review")
+        key = pending["queue_id"]
+        info = intake.review_info(self.office, key)
+        self.assertIn("signature", info["review"])
+        for user in [self.student, self.fx.users["teacher"]]:
+            with self.assertRaises(Issue):
+                intake.review_info(user, key)
+            with self.assertRaises(Issue):
+                intake.review_scan(user, key, {"signature": True})
+        with self.assertRaises(Issue):
+            intake.review_scan(self.office, key, {"signature": True, "subjects": {"0:9": "수학"}})
+        with self.assertRaises(Issue):
+            intake.review_scan(self.office, key, {"signature": False})
+        doc = intake.review_scan(self.office, key, {"signature": True, "subjects": {"0:0": "과학"}})
+        with database() as con:
+            self.assertEqual(con.execute("SELECT body FROM scan_originals WHERE doc=?", (doc["id"],)).fetchone()[0], faint)
+            self.assertEqual(con.execute("SELECT subject FROM approval_lines WHERE doc=?", (doc["id"],)).fetchone()[0], "과학")
+            self.assertEqual(con.execute("SELECT actor FROM events WHERE doc=? AND action='scan_correct'",
+                                         (doc["id"],)).fetchone()[0], self.office["id"])
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM docs").fetchone()[0], 1)
+        archive, _ = queries.final_file(self.office, doc["id"], archive=True)
+        with pdf.open(stream=archive, filetype="pdf") as parsed:
+            certificate = "".join("".join(page.get_text() for page in parsed).split())
+        self.assertIn(hashlib.sha256(faint).hexdigest(), certificate)
+        with self.assertRaises(Issue):
+            intake.review_scan(self.office, key, {"signature": True})
+
+    def test_roster_recovery_replays_same_receipt_without_skipping_requested_review(self):
+        raw = self.sample()
+        with patch("approval.identity.lookup", side_effect=Issue("offline", 503)):
+            auto = intake.submit(self.office, "autoroute", raw, "paper.pdf", allow_queue=True)
+            self.assertEqual(auto, intake.submit(self.office, "autoroute", raw, "paper.pdf", allow_queue=True))
+            manual = intake.submit(self.office, "check", raw, "paper.pdf", allow_queue=True, manual_review=True)
+        self.assertEqual((auto["verification"], manual["verification"]), ("core", "core"))
+        with database() as con:
+            due = con.execute("SELECT MAX(next_attempt) FROM school_scan_queue").fetchone()[0]
+        intake.retry_due(due)
+        intake.retry_due(due + 150)
+        with database() as con:
+            result = con.execute("SELECT nonce,status,reason FROM school_scan_queue ORDER BY id").fetchall()
+            self.assertEqual([(r["nonce"],r["status"]) for r in result], [("autoroute","registered"),("check","waiting")])
+            self.assertEqual(result[1]["reason"], "review")
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM docs").fetchone()[0], 1)
+        doc = intake.review_scan(self.office, manual["queue_id"], {"subjects": {"0:0":"수학"}})
+        retry = intake.submit(self.office, "check", raw, "paper.pdf", allow_queue=True)
+        self.assertEqual(doc["id"], retry["id"])

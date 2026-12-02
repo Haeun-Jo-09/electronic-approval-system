@@ -3,10 +3,14 @@ import {
   api, notify, schoolStage, onRefresh, modal, close,
 } from "./ui.js";
 
+import { adminDocument } from "./admin-work.js";
+
 const roleNames = { subject: "과목", manager: "담당 선생님", principal: "교장 선생님" };
 const eventNames = {
   submit: "기안서 등록", routed: "결재 배정", approve: "승인",
-  partial: "일부 승인", reject: "거절",
+  partial: "일부 승인", reject: "거절", reset: "재결재 요청",
+  withdraw: "관리자 회수", force_reject: "관리자 강제 거절", transfer: "담당자 변경",
+  scan_correct: "스캔 인식 확인·보정",
 };
 const card = (title, ...content) => h("section", {class: "panel"},
   h("div", {class: "sectionhead"}, h("h2", {}, title)), ...content);
@@ -18,7 +22,7 @@ function history(events) {
     const name = e.label || eventNames[e.action] || e.action;
     return h("li", {},
       h("b", {}, [scope, name, e.actor].filter(Boolean).join(" · ")),
-      h("small", {}, fmt(e.at)),
+      h("small", {}, fmt(e.at) + (e.archived ? " · 재결재 전 이력" : "")),
       e.reason ? h("p", {class: "reason"}, e.reason) : null,
     );
   }));
@@ -291,7 +295,7 @@ function reviewPanel(doc, viewer, reopen, epoch) {
 export function displaySchool(doc, epoch, openDocument, newScan, carried) {
   const school = doc.school;
   const viewer = scanViewer(doc);
-  const stage = schoolStage(school.stage, doc.status);
+  const stage = schoolStage(school.stage, doc.status, doc.reapproval);
   const header = h("div", {class:"sectionhead titlebar"},
     h("div", {class:"headinggroup"}, h("small",{class:"code"},doc.code), h("h1",{},doc.title),
       h("div",{class:"row"},statusTag(doc.status),h("span",{class:"muted"},stage))),
@@ -301,9 +305,13 @@ export function displaySchool(doc, epoch, openDocument, newScan, carried) {
   if (next && carried) next.restore(carried);
   const progress = card("과목별 상태", subjectList(school.subjects, doc.status),
     h("p", {class:"note gap"}, doc.status === "approved" ? "취소선을 제외한 최종 승인 내용만 사용할 수 있어요."
+      : doc.status === "expired" ? "최종 승인 후 7일이 지나 사용 기한이 끝났어요."
+      : doc.status === "withdrawn" ? "관리자가 기안서를 회수했어요."
+      : doc.reapproval ? "재결재 중이에요. 교장 선생님이 다시 최종 승인할 때까지 효력이 중지돼요."
       : doc.status === "rejected" ? "이 기안서의 모든 과목은 최종 사용 불가예요."
       : "교장 선생님이 최종 승인한 뒤에 활동을 시작할 수 있어요."));
-  if (doc.status === "rejected" && S.user.role === "student") {
+  if (doc.expires_at) progress.append(h("p", {class: "note"}, "사용 기한 · " + fmt(doc.expires_at) + " (한국 시간)"));
+  if (["rejected", "withdrawn"].includes(doc.status) && S.user.role === "student") {
     progress.append(h("p",{class:"note gap"},"재신청하려면 새 기안서에 학생리더의 서명을 다시 받아 주세요."),
       btn("새 기안서 등록",newScan));
   }
@@ -311,7 +319,7 @@ export function displaySchool(doc, epoch, openDocument, newScan, carried) {
     progress.append(h("a",{class:"formlink",href:"/api/docs/"+doc.id+"/print.pdf",
       target:"_blank",rel:"noopener"},"승인본 출력 · 다운로드"));
   }
-  const right = h("div",{},progress,next?.panel,card("결재 이력", history(doc.events)));
+  const right = h("div",{},progress,next?.panel,S.user.role === "admin" ? adminDocument(doc,openDocument) : null,card("결재 이력", history(doc.events)));
   main.replaceChildren(header, changed, h("div",{class:"detailgrid school-grid"},viewer.container,right));
   let checking = false;
   onRefresh(async () => {
@@ -324,7 +332,7 @@ export function displaySchool(doc, epoch, openDocument, newScan, carried) {
         const draft = next?.drafts.get(t.id);
         return !draft || t.version !== draft.version;
       });
-      if (doc.stamp === latest.stamp && !versionsChanged) return;
+      if (doc.stamp === latest.stamp && doc.status === latest.status && !versionsChanged) return;
       if (!next?.dirty()) {
         await openDocument(doc.id);
       } else {
@@ -333,7 +341,8 @@ export function displaySchool(doc, epoch, openDocument, newScan, carried) {
           btn("최신 상태 열기", () => openDocument(doc.id))));
       }
     } catch (e) {
-      if (S.seq === epoch) changed.textContent = e.message;
+      if (S.seq === epoch && e.status === 404) await portal();
+      else if (S.seq === epoch) changed.textContent = e.message;
     } finally { checking = false; }
   });
 }

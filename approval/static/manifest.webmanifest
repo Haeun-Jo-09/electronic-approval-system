@@ -1,0 +1,15 @@
+{
+  "id": "/?view=staff",
+  "name": "DICS 학교 전자결재",
+  "short_name": "DICS 결재",
+  "lang": "ko",
+  "start_url": "/?view=staff",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#113b41",
+  "icons": [
+    { "src": "/assets/pwa-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/assets/pwa-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

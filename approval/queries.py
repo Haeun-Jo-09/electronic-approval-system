@@ -2,7 +2,7 @@ import os
 
 import pymupdf as pdf
 
-from . import flow, school_reads, subjects
+from . import flow, school_admin, school_reads, subjects
 from .db import Issue, database, now, rows
 
 LABELS = {
@@ -12,98 +12,114 @@ LABELS = {
     "revise": "수정 요청",
     "reject": "반려",
     "resubmit": "수정본 재제출",
+    "withdraw": "관리자 회수",
+    "reset": "재결재 요청",
+    "force_reject": "관리자 강제 거절",
+    "transfer": "미결재 담당자 변경",
+    "scan_correct": "스캔 인식값 확인·보정",
 }
 
 
-def list_docs(user, search, status, page):
+STATUS = """CASE WHEN m.withdrawn_at IS NOT NULL THEN 'withdrawn'
+    WHEN d.status='approved' AND m.approved_at+604800<=:now THEN 'expired' ELSE d.status END"""
+DOCS = " FROM docs d LEFT JOIN school_status m ON m.doc=d.id"
+PRIVATE = DOCS + """ LEFT JOIN steps s ON s.doc=d.id AND s.seq=d.step
+    LEFT JOIN users u ON u.id=s.uid LEFT JOIN users student ON student.id=d.owner"""
+DOCUMENT_COLUMNS = f"""d.id,d.code,d.title,{STATUS} status,d.rev,d.updated,d.step,d.since,d.created,
+    u.label handler,m.reapproval,m.approved_at+604800 expires_at"""
+
+
+def list_scope(user, search, status, extra=None):
+    t = now()
     filters = ["1=1"]
-    params = []
+    args = {"now": t, "user": user["id"]}
     if user["role"] == "student":
-        filters.append("d.owner=?")
-        params.append(user["id"])
+        filters.extend(("d.owner=:user", "d.created>=:history"))
+        args["history"] = school_admin.history_start(t)
     if user["role"] == "staff":
+        filters.append(f"({STATUS}) NOT IN ('expired','withdrawn')")
         filters.append(
-            """((d.status='pending' AND (s.uid=? OR (? AND EXISTS (SELECT 1 FROM delegates g WHERE
-            g.principal=s.uid AND g.deputy=? AND g.starts<=? AND g.ends>? AND g.revoked IS NULL))))
-            OR (d.status='approved' AND EXISTS (SELECT 1 FROM events e WHERE e.doc=d.id AND e.action='approve' AND e.actor=?))
-            OR EXISTS (SELECT 1 FROM approval_tasks t WHERE t.doc=d.id AND t.uid=?
+            """((d.status='pending' AND (s.uid=:user OR (:delegate AND EXISTS (SELECT 1 FROM delegates g
+            WHERE g.principal=s.uid AND g.deputy=:user AND g.starts<=:now AND g.ends>:now AND g.revoked IS NULL))))
+            OR (d.status='approved' AND EXISTS (SELECT 1 FROM events e WHERE e.doc=d.id AND e.action='approve' AND e.actor=:user))
+            OR EXISTS (SELECT 1 FROM approval_tasks t WHERE t.doc=d.id AND t.uid=:user
                        AND t.state IN ('pending','approved','rejected')))"""
         )
-        params += [
-            user["id"],
-            os.getenv("DICS_DELEGATION") == "1",
-            user["id"],
-            now(),
-            now(),
-            user["id"],
-            user["id"],
-        ]
+        args["delegate"] = os.getenv("DICS_DELEGATION") == "1"
     if status == "overdue":
-        filters.append("d.status='pending' AND d.since<=?")
-        params.append(now() - 7200)
+        filters.append("d.status='pending' AND d.since<=:overdue")
+        args["overdue"] = t - 7200
+    elif status == "reapproval":
+        filters.append("d.status='pending' AND m.reapproval=1")
     elif status:
-        filters.append("d.status=?")
-        params.append(status)
+        filters.append(f"({STATUS})=:status")
+        args["status"] = status
     if search:
-        filters.append(
-            "(instr(lower(d.code),lower(?))>0 OR instr(lower(d.title),lower(?))>0)"
-        )
-        params += [search, search]
-    base = (
-        " FROM docs d LEFT JOIN steps s ON s.doc=d.id AND s.seq=d.step LEFT JOIN users u ON u.id=s.uid WHERE "
-        + " AND ".join(filters)
-    )
+        filter_text = "instr(lower(d.code),lower(:q))>0 OR instr(lower(d.title),lower(:q))>0"
+        if user["role"] == "admin":
+            filter_text += " OR instr(lower(student.label),lower(:q))>0 OR instr(student.login,:q)>0"
+        filters.append("(" + filter_text + ")")
+        args["q"] = search
+    if extra and user["role"] == "admin":
+        from . import reports
+        reports.filters(extra, filters, args)
+    return PRIVATE + " WHERE " + " AND ".join(filters), args
+
+
+def list_docs(user, search, status, page, extra=None):
+    base, args = list_scope(user, search, status, extra)
     with database() as con:
-        count = con.execute("SELECT count(*)" + base, params).fetchone()[0]
-        items = rows(
-            con,
-            "SELECT d.id,d.code,d.title,d.status,d.rev,d.updated,d.step,d.since,u.label handler"
-            + base
-            + " ORDER BY d.updated DESC,d.id DESC LIMIT 30 OFFSET ?",
-            [*params, page * 30],
-        )
+        count = con.execute("SELECT count(*)" + base, args).fetchone()[0]
+        items = rows(con, "SELECT " + DOCUMENT_COLUMNS + base +
+                     " ORDER BY d.updated DESC,d.id DESC LIMIT 30 OFFSET :offset",
+                     {**args, "offset": page * 30})
         school_reads.add_summaries(con, items)
         return {"items": items, "total": count}
 
 
 def board(search, status, page):
+    t = now()
     with database() as con:
-        # Older resolved cases disappear from the shared screen, but remain in the personal archive.
-        base = " FROM docs WHERE (status NOT IN ('approved','rejected') OR updated>=?)"
-        args = [now() - 7 * 86400]
-        counts = {
-            r[0]: r[1]
-            for r in con.execute(
-                "SELECT status,count(*)" + base + " GROUP BY status", args
-            )
-        }
+        base = DOCS + f""" WHERE ({STATUS}) NOT IN ('expired','withdrawn')
+            AND (d.status NOT IN ('approved','rejected') OR d.updated>=:recent)"""
+        args = {"now": t, "recent": t - 7 * 86400}
+        counts = {r[0]: r[1] for r in con.execute(
+            "SELECT " + STATUS + ",count(*)" + base + " GROUP BY 1", args)}
         if search:
-            base += " AND instr(code,upper(?))>0"
-            args.append(search)
+            base += " AND instr(d.code,upper(:q))>0"
+            args["q"] = search
         if status:
-            base += " AND status=?"
-            args.append(status)
-        items = rows(
-            con,
-            "SELECT id,code,status,step"
-            + base
-            + " ORDER BY updated DESC,id DESC LIMIT 12 OFFSET ?",
-            [*args, page * 12],
-        )
+            base += f" AND ({STATUS})=:status"
+            args["status"] = status
+        items = rows(con, "SELECT d.id,d.code,d.step,m.reapproval," + STATUS + " status" +
+                     base + " ORDER BY d.updated DESC,d.id DESC LIMIT 12 OFFSET :offset",
+                     {**args, "offset": page * 12})
         school_reads.add_summaries(con, items)
         for item in items:
             del item["id"], item["step"]
-        return {
-            "items": items,
-            "total": con.execute("SELECT count(*)" + base, args).fetchone()[0],
-            "counts": counts,
-            "asof": now(),
-        }
+            if not item["reapproval"]:
+                del item["reapproval"]
+        return {"items": items, "total": con.execute("SELECT count(*)" + base, args).fetchone()[0],
+                "counts": counts, "asof": t}
+
+
+def lifecycle(con, doc, user):
+    meta = school_admin.flag(con, doc["id"])
+    doc["status"] = school_admin.view_status(doc, meta)
+    if user["role"] == "student" and doc["created"] < school_admin.history_start(now()):
+        raise Issue("문서를 찾을 수 없습니다.", 404)
+    if user["role"] == "staff" and doc["status"] in ("expired", "withdrawn"):
+        raise Issue("문서를 찾을 수 없습니다.", 404)
+    if meta.get("approved_at") is not None:
+        doc["expires_at"] = meta["approved_at"] + school_admin.WEEK
+    if meta.get("reapproval"):
+        doc["reapproval"] = True
+    return doc
 
 
 def detail(user, doc_id):
     with database() as con:
-        d = flow.get(con, doc_id)
+        d = lifecycle(con, flow.get(con, doc_id), user)
         if flow.is_school(con, doc_id):
             school_reads.access(con, d, user)
             d["school"] = school_reads.private_projection(con, d, user)
@@ -140,6 +156,9 @@ def detail(user, doc_id):
                 "SELECT login FROM users WHERE id=?", (d["owner"],)
             ).fetchone()
             d["student"] = owner[0] if owner else ""
+            if "school" in d:
+                d["admin_tasks"] = rows(con, """SELECT t.id,t.kind,t.subject,t.state,t.finished,u.label
+                    FROM approval_tasks t JOIN users u ON u.id=t.uid WHERE t.doc=? ORDER BY t.id""", (doc_id,))
         else:
             d.pop("hinted_login")
             d.pop("review")
@@ -156,7 +175,7 @@ def detail(user, doc_id):
 
 def file_data(user, doc_id, stamp=None, final=False, editing=False):
     with database() as con:
-        d = flow.get(con, doc_id)
+        d = lifecycle(con, flow.get(con, doc_id), user)
         school = flow.is_school(con, doc_id)
         if school:
             school_reads.access(con, d, user)
@@ -178,14 +197,21 @@ def file_data(user, doc_id, stamp=None, final=False, editing=False):
         if school:
             lines = rows(con, "SELECT id,page FROM approval_lines WHERE doc=?", (doc_id,))
             marks = subjects.committed_marks(con, doc_id)
+            receipt = con.execute("SELECT input_hash FROM school_scan_receipts WHERE doc=?", (doc_id,)).fetchone()
+            if receipt:
+                d["input_sha256"] = receipt["input_hash"]
     if school:
         body = school_reads.render_marks(body, lines, marks)
     return body, d
 
 
-def final_file(user, doc_id):
-    body, d = file_data(user, doc_id, final=True)
+def final_file(user, doc_id, archive=False):
+    if archive and user["role"] != "admin":
+        raise Issue("관리자 권한이 필요합니다.", 403)
+    body, d = file_data(user, doc_id, final=not archive)
     info = detail(user, doc_id)
+    if (info["stamp"], info["status"]) != (d["stamp"], d["status"]):
+        raise Issue("결재 상태가 바뀌었습니다. 새로고침 후 다시 내려받아 주세요.", 409)
     with pdf.open(stream=body, filetype="pdf") as result:
         page = None
         y = 0
@@ -214,16 +240,24 @@ def final_file(user, doc_id):
         from datetime import datetime, timezone, timedelta
 
         kst = timezone(timedelta(hours=9))
-        line("DICS  최종 승인 기록", 19)
+        line("DICS  기안서 보관 기록" if archive else "DICS  최종 승인 기록", 19)
+        if info.get("expires_at"):
+            line("사용 기한: " + datetime.fromtimestamp(info["expires_at"], kst).strftime("%Y-%m-%d %H:%M KST"))
+        if archive:
+            line("처리 상태: " + {"approved":"최종 승인", "expired":"기한 만료", "pending":"결재 대기",
+                 "withdrawn":"회수", "rejected":"거절"}.get(info["status"], info["status"]))
         line(info["title"], 14)
         line(f'접수번호 {d["code"]}  |  최종 개정 {d["rev"]}')
-        label = "접수 원본 SHA-256 " if "school" in info else "최종 스캔 SHA-256 "
-        line(label + info["versions"][0]["sha256"], 8)
+        if "input_sha256" in d:
+            line("접수 원본 SHA-256 " + d["input_sha256"], 8)
+        else:
+            line("보관 스캔 SHA-256 " + info["versions"][0]["sha256"], 8)
         if "school" in info:
             usage = {
                 "allowed": "사용 가능",
                 "partial": "취소선 제외 사용 가능",
                 "denied": "최종 사용 불가",
+                "pending": "결재 대기",
             }
             for subject in info["school"]["subjects"]:
                 line(f'{subject["name"]} · {usage[subject["use"]]}')
@@ -233,7 +267,7 @@ def final_file(user, doc_id):
             context = event.get("subject") or {
                 "manager": "담당 선생님", "principal": "교장 선생님"
             }.get(event.get("kind"), "")
-            action_label = event.get("label") or LABELS[event["action"]]
+            action_label = event.get("label") or LABELS.get(event["action"], event["action"])
             line(
                 f'{context + " · " if context else ""}{date} KST  ·  v{event["rev"]}  ·  '
                 f'{event["step"]}단계  ·  {action_label}  ·  {event["actor"]}'

@@ -5,8 +5,8 @@ Students may carry out only the activities left on the form after the principal 
 ## From paper to registration · 종이 작성과 등록
 
 1. Enter the student’s name and number. Write one activity line at a time and fill in one subject bubble for that line. If one activity involves two subjects, write it on two separate lines. / 이름과 학번을 적고 본문 한 줄마다 과목 하나를 OMR로 표시한다. 같은 활동이 두 과목에 해당하면 두 줄로 나누어 쓴다.
-2. Obtain the computer supervisor’s (student leader’s) signature in person. At the lobby scanner, preview the page and choose rescan or submit. A missing or unreadable signature prevents registration. / 컴퓨터감독자(학생리더)의 서명을 직접 받는다. 로비에서 스캔한 뒤 미리보기를 확인하고 **다시 스캔** 또는 **확인 후 제출**을 선택한다. 서명이 없거나 확인하기 어려우면 등록할 수 없다.
-3. The service matches the name and number against the school roster and looks up the subject teachers for that student’s class. The number distinguishes students who share a name. When the name and number disagree, or a subject mark is unclear, correct the paper and scan it again. / 학교 명단에서 이름과 학번을 대조하고 그 학생의 학년·반을 가르치는 과목 선생님을 찾는다. 동명이인은 학번으로 구분한다. 이름과 학번이 일치하지 않거나 과목 표시가 불분명하면 종이를 고쳐 다시 스캔한다.
+2. Obtain the computer supervisor’s (student leader’s) signature in person. At the lobby scanner, preview the page and choose rescan or submit. A missing signature requires a new scan. An uncertain signature is held for administrator review. / 컴퓨터감독자(학생리더)의 서명을 직접 받는다. 로비에서 스캔한 뒤 미리보기를 확인하고 **다시 스캔** 또는 **확인 후 제출**을 선택한다. 서명이 없으면 다시 스캔한다. 서명 흔적이 불확실하면 관리자가 확인할 때까지 보류한다.
+3. The service matches the name and number against the school roster and looks up the subject teachers for that student’s class. The number distinguishes students who share a name. A name/number mismatch requires a rescan. An administrator can correct an unclear subject mark after checking the original. / 학교 명단에서 이름과 학번을 대조하고 그 학생의 학년·반을 가르치는 과목 선생님을 찾는다. 동명이인은 학번으로 구분한다. 이름과 학번이 불일치하면 종이를 확인하고 다시 스캔한다. 불분명한 과목은 관리자가 원본 확인 후 보정할 수 있다.
 
 ## Who decides and when · 결재자와 전달 시점
 
@@ -34,3 +34,5 @@ Students may carry out only the activities left on the form after the principal 
 The shared list identifies a request by receipt and shows each subject’s status, with unavailable subject names crossed out. The signed-in student opens the confirmed scan and reasons privately. / 공용 목록에는 접수번호와 과목별 상태를 표시하고, 사용할 수 없는 과목 이름에는 취소선을 긋는다. 학생은 본인 인증 후 비공개 화면에서 확정된 취소선과 사유를 확인한다.
 
 The [decision register](decisions.md) preserves the previous sequential-review baseline and the dated agreements that supersede it for new forms. / [결정 기록](decisions.md)에는 이전 순차 결재 기준과 신규 양식에 적용하는 최신 합의를 함께 보존한다.
+
+Use the [current school rules · 현행 학교 규칙](current-approval.md) for the seven-day validity period, administrative reapproval and notifications. / 유효기간·관리자 재결재·알림은 현행 학교 규칙을 따른다.

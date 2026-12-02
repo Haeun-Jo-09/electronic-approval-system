@@ -56,7 +56,7 @@ def initialize():
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("BEGIN IMMEDIATE")
         version = con.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
+        if version > 3:
             raise RuntimeError("지원하는 버전보다 최신 DB입니다.")
         if version == 0:
             _schema(con, "schema.sql")
@@ -71,6 +71,24 @@ def initialize():
                         WHEN OLD.finished IS NOT NULL
                         BEGIN SELECT RAISE(ABORT,'finalized task'); END""")
             con.execute("PRAGMA user_version=2")
+        if version < 3:
+            _schema(con, "operations_schema.sql")
+            # Staff reauthenticate with their registered Gmail when moving from Core to Google.
+            con.execute("DELETE FROM sessions WHERE uid IN (SELECT id FROM users WHERE role IN ('staff','admin'))")
+            con.execute("UPDATE users SET auth_subject=NULL WHERE role IN ('staff','admin') AND auth_subject NOT LIKE 'google:%'")
+            con.execute("UPDATE users SET label='관리자' WHERE role='admin' AND lower(label)=lower(email)")
+            con.execute("DROP TRIGGER lock_final_task")
+            con.execute("""CREATE TRIGGER lock_final_task BEFORE UPDATE ON approval_tasks
+                WHEN OLD.finished IS NOT NULL AND NOT (
+                    NEW.finished IS NULL AND NEW.version > OLD.version AND
+                    EXISTS(SELECT 1 FROM decision_archive WHERE event_id=OLD.event_id AND task=OLD.id)
+                ) BEGIN SELECT RAISE(ABORT,'finalized task'); END""")
+            for table in ("decision_archive", "administrative_marks", "scan_originals"):
+                for verb in ("UPDATE", "DELETE"):
+                    con.execute(
+                        f"CREATE TRIGGER immutable_{table}_{verb} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT,'append-only'); END"
+                    )
+            con.execute("PRAGMA user_version=3")
         mode = "demo" if os.getenv("DICS_DEMO") == "1" else "school"
         con.execute("CREATE TABLE IF NOT EXISTS installation (mode TEXT PRIMARY KEY)")
         saved = con.execute("SELECT mode FROM installation").fetchone()

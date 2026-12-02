@@ -6,6 +6,10 @@ from . import flow, identity
 from .db import Issue, database, hashed, now, record, required, rows
 
 
+def personal_gmail(address):
+    return bool(re.fullmatch(r"[a-z0-9.]+@gmail[.]com", address))
+
+
 def ensure(user):
     if user["role"] != "admin":
         raise Issue("관리자 권한이 필요합니다.", 403)
@@ -13,7 +17,7 @@ def ensure(user):
 
 def staff(con, uid):
     if not con.execute(
-        "SELECT 1 FROM users WHERE role='staff' AND id=?", (uid,)
+        "SELECT 1 FROM users WHERE role='staff' AND active=1 AND id=?", (uid,)
     ).fetchone():
         raise Issue("승인자를 확인해 주세요.")
 
@@ -32,9 +36,9 @@ def add_staff(user, data):
             raise Issue("교직원 테스트 비밀번호는 12자 이상이어야 합니다.")
         encoded = hashed(password)
     else:
-        login = email.lower()
-        if login.endswith("@sp.dics.kr"):
-            raise Issue("교직원 이메일을 입력해 주세요.")
+        email = login = email.lower()
+        if not personal_gmail(login):
+            raise Issue("교직원의 개인 Gmail 주소를 입력해 주세요.")
     with database(True) as con:
         if con.execute(
             "SELECT 1 FROM users WHERE role='staff' AND login=?", (login,)
@@ -45,6 +49,40 @@ def add_staff(user, data):
             (login, label, email, encoded),
         ).lastrowid
         record(con, user["id"], "staff_create", {"id": uid})
+
+
+def change_staff(user, data):
+    ensure(user)
+    uid = data.get("uid")
+    label = required(data.get("label"), "승인자 이름", 80)
+    email = required(data.get("email"), "개인 Gmail", 254).lower()
+    active = data.get("active")
+    if type(uid) is not int or type(active) is not bool or (not identity.demo() and not personal_gmail(email)):
+        raise Issue("교직원 계정 정보를 확인해 주세요.")
+    with database(True) as con:
+        old = con.execute("SELECT * FROM users WHERE id=? AND role='staff'", (uid,)).fetchone()
+        if not old:
+            raise Issue("승인자를 확인해 주세요.", 404)
+        login = old["login"] if identity.demo() else email
+        if con.execute("SELECT 1 FROM users WHERE role='staff' AND login=? AND id<>?", (login,uid)).fetchone():
+            raise Issue("이미 등록된 승인자 ID입니다.", 409)
+        if not active:
+            directory = con.execute("SELECT config FROM school_directory WHERE id=1").fetchone()
+            if directory:
+                cfg = json.loads(directory[0])
+                assigned = {cfg["manager"], cfg["principal"], *(v for c in cfg["classes"].values() for v in c.values())}
+                if uid in assigned:
+                    raise Issue("담당 배정을 다른 활성 선생님에게 먼저 변경해 주세요.", 409)
+            if con.execute("SELECT 1 FROM approval_tasks t JOIN docs d ON d.id=t.doc WHERE t.uid=? AND d.status='pending' AND t.state IN ('pending','blocked')", (uid,)).fetchone():
+                raise Issue("진행 중인 결재 담당자를 먼저 변경해 주세요.", 409)
+        changed = email != old["email"]
+        con.execute("""UPDATE users SET login=?,label=?,email=?,active=?,
+           auth_subject=CASE WHEN ? THEN NULL ELSE auth_subject END WHERE id=?""",
+           (login,label,email,active,changed,uid))
+        if changed or not active:
+            con.execute("DELETE FROM sessions WHERE uid=?", (uid,))
+            con.execute("DELETE FROM push_subscriptions WHERE uid=?", (uid,))
+        record(con, user["id"], "staff_update", {"id": uid, "active": active, "email_changed": changed})
 
 
 def save_route(user, data):
@@ -159,9 +197,11 @@ def overview(user):
             "demo": identity.demo(),
             "staff": rows(
                 con,
-                "SELECT id,login,label,email FROM users WHERE role='staff' ORDER BY id",
+                "SELECT id,login,label,email,active FROM users WHERE role='staff' ORDER BY id",
             ),
             "routes": routes,
+            "school": (lambda row: json.loads(row[0]) if row else None)(con.execute("SELECT config FROM school_directory WHERE id=1").fetchone()),
+            "scan_queue": rows(con, "SELECT id,title,reason,created FROM school_scan_queue WHERE status='waiting' ORDER BY id LIMIT 100"),
             "delegation": os.getenv("DICS_DELEGATION") == "1",
             "grants": rows(
                 con,

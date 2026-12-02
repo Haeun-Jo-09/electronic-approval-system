@@ -34,6 +34,18 @@ Append milestones in chronological order. Include the date, outcome and verifica
 - Added registration from a signed, subject-marked paper form and routed it to the student's class teachers, fixed coordinator and principal. / 학생리더 서명과 줄별 과목 표시가 있는 양식을 접수하고, 해당 학년·반 과목 선생님들과 지정 담당 선생님, 교장 선생님에게 순서에 맞게 전달하도록 했다.
 - Added per-subject draft and completion, direct strikethroughs on the scan, explicit rejection and per-subject lobby results. Whole-request rejection preserves previous approvals in history and closes reapplication under that receipt. / 과목별 초안·결재 완료, 원본 취소선, 거절 확인과 로비 과목별 표시를 추가했다. 전체 거절 시 이전 승인을 이력에 보존하며 재신청은 새 서명 양식으로 접수한다.
 
+## 2026-12-02 · School filing operations / 학교 기안서 운영
+
+- Applied verified scan intake, protected originals, administrator correction, reapproval and teacher reassignment. Principal approval starts the seven-day permission period. / 원본 보존·검증 대기·관리자 보정·재결재·교사 변경을 반영하고 교장 최종 승인부터 7일의 유효기간을 적용했다.
+- Added Google staff login, school notifications and phone push, role-specific history, administrator reports and daily verified backups. / 교직원 Google 로그인, 시스템·휴대폰 알림, 역할별 이력, 관리자 통계와 일별 자동 백업을 추가했다. [Current school rules · 현행 규칙](docs/current-approval.md)
+
+## 2026-12-02 · Windows backup compatibility / Windows 백업 호환성
+
+- Flush each SQLite snapshot through a writable file handle so Windows can publish verified daily backups. / 저장 권한이 있는 파일 핸들로 SQLite 백업본을 동기화해 Windows에서도 일별 백업을 저장한다.
+
+## 2026-12-02 · CORE connection check / CORE 접속 점검
+
+- Added a server-side readiness check for CORE Auth and the approval lookup that makes no student lookup. / 학생 정보 조회 없이 CORE 인증과 기안서용 단건 조회 연결을 점검하는 명령을 추가했다.
 ## 2026-12-01 · School paper form / 학교 종이 기안서
 
 - Recorded the existing supervisor signature field, the student number and name fields, and the 12 printed choices for each activity. / 기존 감독자 서명란, 학번·이름 입력란과 활동별로 표시할 선택 항목 12개를 기록했다.
